@@ -1,0 +1,143 @@
+
+from collections import Counter
+
+import pandas as pd
+
+from dq.schemas import Finding
+from dq.tools.quality_checks import (
+    check_required_values,
+    check_duplicate_keys,
+    check_numeric_bounds,
+    check_date_order,
+    check_foreign_keys,
+)
+
+def run_quality_checks(
+    tables: dict[str, pd.DataFrame],
+) -> list[Finding]:
+    """Run the configured deterministic checks across Olist tables."""
+
+    findings: list[Finding] = []
+
+    # Required fields: only fields that should always exist.
+    required_rules = {
+        "orders": [
+            "order_id",
+            "customer_id",
+            "order_status",
+            "order_purchase_timestamp",
+        ],
+        "order_items": [
+            "order_id",
+            "order_item_id",
+            "product_id",
+            "seller_id",
+            "price",
+        ],
+        "payments": [
+            "order_id",
+            "payment_sequential",
+            "payment_type",
+            "payment_value",
+        ],
+        "reviews": [
+            "review_id",
+            "order_id",
+            "review_score",
+        ],
+        "products": ["product_id"],
+        "customers": ["customer_id"],
+        "sellers": ["seller_id"],
+    }
+
+    for table, columns in required_rules.items():
+        if table in tables:
+            findings.extend(
+                check_required_values(tables[table], table, columns)
+            )
+
+    # Business key uniqueness.
+    key_rules = {
+        "orders": ["order_id"],
+        "order_items": ["order_id", "order_item_id"],
+        "payments": ["order_id", "payment_sequential"],
+        "reviews": ["review_id"],
+        "products": ["product_id"],
+        "customers": ["customer_id"],
+        "sellers": ["seller_id"],
+    }
+
+    for table, columns in key_rules.items():
+        if table in tables:
+            findings.extend(
+                check_duplicate_keys(tables[table], table, columns)
+            )
+
+    # Explicit numeric business constraints.
+    numeric_rules = {
+        "order_items": {
+            "price": {"min": 0, "min_inclusive": False},
+            "freight_value": {"min": 0},
+        },
+        "payments": {
+            "payment_value": {"min": 0},
+            "payment_installments": {"min": 0},
+        },
+        "reviews": {
+            "review_score": {"min": 1, "max": 5},
+        },
+    }
+
+    for table, rules in numeric_rules.items():
+        if table in tables:
+            findings.extend(
+                check_numeric_bounds(tables[table], table, rules)
+            )
+
+    # Chronology: do not compare estimated delivery with actual delivery.
+    date_rules = [
+        ("orders", "order_purchase_timestamp", "order_approved_at"),
+        ("orders", "order_purchase_timestamp", "order_delivered_carrier_date"),
+        ("orders", "order_delivered_carrier_date", "order_delivered_customer_date"),
+    ]
+
+    for table, earlier, later in date_rules:
+        if table in tables:
+            findings.extend(
+                check_date_order(tables[table], table, earlier, later)
+            )
+
+    # Referential integrity.
+    foreign_key_rules = [
+        ("order_items", "order_id", "orders", "order_id"),
+        ("order_items", "product_id", "products", "product_id"),
+        ("order_items", "seller_id", "sellers", "seller_id"),
+        ("payments", "order_id", "orders", "order_id"),
+        ("reviews", "order_id", "orders", "order_id"),
+        ("orders", "customer_id", "customers", "customer_id"),
+    ]
+
+    for child, child_col, parent, parent_col in foreign_key_rules:
+        if child in tables and parent in tables:
+            findings.extend(
+                check_foreign_keys(
+                    child_df=tables[child],
+                    parent_df=tables[parent],
+                    child_table=child,
+                    child_column=child_col,
+                    parent_column=parent_col,
+    )
+)
+
+    return findings
+
+def summarise_findings(findings: list[Finding]) -> dict:
+    return {
+        "total_findings": len(findings),
+        "by_severity": dict(
+            Counter(f.severity for f in findings)
+        ),
+        "by_issue_type": dict(
+            Counter(f.issue_type for f in findings)
+        ),
+    }
