@@ -2,7 +2,12 @@
 from collections import Counter
 
 import pandas as pd
+from dq.tools.schema_checks import check_schema_drift
 
+from dq.tools.cross_table_checks import (
+    check_delivered_orders_have_delivery_date,
+    check_payment_reconciliation,
+)
 from dq.schemas import Finding
 from dq.tools.quality_checks import (
     check_required_values,
@@ -18,6 +23,11 @@ def run_quality_checks(
     """Run the configured deterministic checks across Olist tables."""
 
     findings: list[Finding] = []
+    # Schema validation
+    for table_name, df in tables.items():
+        findings.extend(
+            check_schema_drift(df, table_name)
+        )
 
     # Required fields: only fields that should always exist.
     required_rules = {
@@ -128,7 +138,21 @@ def run_quality_checks(
                     parent_column=parent_col,
     )
 )
+        # Cross-table business consistency
+    if "orders" in tables:
+        findings.extend(
+            check_delivered_orders_have_delivery_date(
+                tables["orders"]
+            )
+        )
 
+    if "order_items" in tables and "payments" in tables:
+        findings.extend(
+            check_payment_reconciliation(
+                tables["order_items"],
+                tables["payments"],
+            )
+        )
     return findings
 
 def summarise_findings(findings: list[Finding]) -> dict:
