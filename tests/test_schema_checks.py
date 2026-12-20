@@ -1,6 +1,8 @@
 import pandas as pd
 
 from dq.tools.schema_checks import check_schema_drift
+from dq.schema_contracts import SCHEMA_CONTRACTS
+from dq.data_loader import load_olist
 
 def test_detects_missing_unexpected_and_wrong_type_columns():
 
@@ -21,3 +23,22 @@ def test_detects_missing_unexpected_and_wrong_type_columns():
     assert "SCHEMA_MISSING_COLUMN" in issue_types
     assert "SCHEMA_UNEXPECTED_COLUMN" in issue_types
     assert "SCHEMA_TYPE_MISMATCH" in issue_types
+def test_schema_contracts_match_all_olist_tables():
+
+    tables = load_olist()
+
+    assert set(tables) == set(SCHEMA_CONTRACTS)
+
+    for table_name, df in tables.items():
+
+        expected_columns = set(SCHEMA_CONTRACTS[table_name])
+        actual_columns = set(df.columns) - {"_row_id"}
+
+        assert actual_columns == expected_columns, (
+            f"Schema mismatch in {table_name}: "
+            f"missing={expected_columns - actual_columns}, "
+            f"unexpected={actual_columns - expected_columns}"
+        )
+
+        for column, expected_dtype in SCHEMA_CONTRACTS[table_name].items():
+            assert str(df[column].dtype) == expected_dtype

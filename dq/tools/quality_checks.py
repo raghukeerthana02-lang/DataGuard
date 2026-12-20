@@ -62,46 +62,83 @@ def check_required_values(
     return findings
 
 
+
 def check_duplicate_keys(
     df: pd.DataFrame,
     table: str,
     key_columns: list[str],
 ) -> list[Finding]:
-    """Detect duplicate business keys, independently of physical row IDs."""
+    """Detect duplicate business keys with group-level evidence."""
 
     missing_columns = set(key_columns) - set(df.columns)
     if missing_columns:
-        raise ValueError(f"{table}: missing key columns {missing_columns}")
+        raise ValueError(
+            f"{table}: missing key columns {missing_columns}"
+        )
 
     complete_keys = df[key_columns].notna().all(axis=1)
-    duplicate_mask = complete_keys & df.duplicated(
-        subset=key_columns, keep=False
-    )
-    duplicate_rows = df[duplicate_mask]
 
+    duplicate_mask = complete_keys & df.duplicated(
+        subset=key_columns,
+        keep=False,
+    )
+
+    duplicate_rows = df[duplicate_mask]
     findings = []
 
-    for _, row in duplicate_rows.iterrows():
+    non_key_columns = [
+        column for column in df.columns
+        if column not in key_columns and column != "_row_id"
+    ]
+
+    grouped = duplicate_rows.groupby(
+        key_columns,
+        dropna=True,
+        sort=False,
+    )
+
+    for _, group in grouped:
+
         key_values = {
-            column: _json_value(row[column])
+            column: _json_value(group.iloc[0][column])
             for column in key_columns
         }
 
-        findings.append(
-            _make_finding(
-                rule_id="DUPLICATE_BUSINESS_KEY",
-                issue_type="duplicate_business_key",
-                table=table,
-                row_id=row["_row_id"],
-                severity="high",
-                message=f"Duplicate business key detected: {key_columns}.",
-                evidence={
-                    "key_columns": key_columns,
-                    "key_values": key_values,
-                },
-                suggested_action="Compare the matching records before deciding whether one should be removed.",
+        differing_columns = [
+            column
+            for column in non_key_columns
+            if group[column].nunique(dropna=False) > 1
+        ]
+
+        matching_row_ids = group["_row_id"].astype(str).tolist()
+
+        for _, row in group.iterrows():
+
+            findings.append(
+                _make_finding(
+                    rule_id="DUPLICATE_BUSINESS_KEY",
+                    issue_type="duplicate_business_key",
+                    table=table,
+                    row_id=row["_row_id"],
+                    severity="high",
+                    message=(
+                        f"Business key {key_values} appears "
+                        f"{len(group)} times in {table}."
+                    ),
+                    evidence={
+                        "key_columns": key_columns,
+                        "key_values": key_values,
+                        "group_size": len(group),
+                        "matching_row_ids": matching_row_ids,
+                        "differing_columns": differing_columns,
+                    },
+                    suggested_action=(
+                        "Inspect all records sharing this key. "
+                        "Determine whether this is an identifier "
+                        "collision or a genuine duplicate before remediation."
+                    ),
+                )
             )
-        )
 
     return findings
 

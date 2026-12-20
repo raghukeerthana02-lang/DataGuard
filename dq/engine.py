@@ -17,6 +17,21 @@ from dq.tools.quality_checks import (
     check_foreign_keys,
 )
 
+def _has_columns(
+    tables: dict[str, pd.DataFrame],
+    table: str,
+    columns: list[str],
+) -> bool:
+    """True if the table is loaded and has every column a rule needs.
+
+    Missing columns are already reported by the schema drift check,
+    so rules that depend on them are skipped instead of crashing.
+    """
+    return table in tables and all(
+        column in tables[table].columns for column in columns
+    )
+
+
 def run_quality_checks(
     tables: dict[str, pd.DataFrame],
 ) -> list[Finding]:
@@ -62,8 +77,9 @@ def run_quality_checks(
 
     for table, columns in required_rules.items():
         if table in tables:
+            present = [c for c in columns if c in tables[table].columns]
             findings.extend(
-                check_required_values(tables[table], table, columns)
+                check_required_values(tables[table], table, present)
             )
 
     # Business key uniqueness.
@@ -78,7 +94,7 @@ def run_quality_checks(
     }
 
     for table, columns in key_rules.items():
-        if table in tables:
+        if _has_columns(tables, table, columns):
             findings.extend(
                 check_duplicate_keys(tables[table], table, columns)
             )
@@ -100,8 +116,12 @@ def run_quality_checks(
 
     for table, rules in numeric_rules.items():
         if table in tables:
+            present = {
+                column: rule for column, rule in rules.items()
+                if column in tables[table].columns
+            }
             findings.extend(
-                check_numeric_bounds(tables[table], table, rules)
+                check_numeric_bounds(tables[table], table, present)
             )
 
     # Chronology: do not compare estimated delivery with actual delivery.
@@ -112,7 +132,7 @@ def run_quality_checks(
     ]
 
     for table, earlier, later in date_rules:
-        if table in tables:
+        if _has_columns(tables, table, [earlier, later]):
             findings.extend(
                 check_date_order(tables[table], table, earlier, later)
             )
@@ -128,7 +148,9 @@ def run_quality_checks(
     ]
 
     for child, child_col, parent, parent_col in foreign_key_rules:
-        if child in tables and parent in tables:
+        if _has_columns(tables, child, [child_col]) and _has_columns(
+            tables, parent, [parent_col]
+        ):
             findings.extend(
                 check_foreign_keys(
                     child_df=tables[child],
@@ -139,14 +161,20 @@ def run_quality_checks(
     )
 )
         # Cross-table business consistency
-    if "orders" in tables:
+    if _has_columns(
+        tables,
+        "orders",
+        ["_row_id", "order_id", "order_status", "order_delivered_customer_date"],
+    ):
         findings.extend(
             check_delivered_orders_have_delivery_date(
                 tables["orders"]
             )
         )
 
-    if "order_items" in tables and "payments" in tables:
+    if _has_columns(
+        tables, "order_items", ["order_id", "price", "freight_value"]
+    ) and _has_columns(tables, "payments", ["order_id", "payment_value"]):
         findings.extend(
             check_payment_reconciliation(
                 tables["order_items"],
