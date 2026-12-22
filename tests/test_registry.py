@@ -18,6 +18,7 @@ def test_registry_exposes_expected_tools():
         "check_schema_drift",
         "run_full_audit",
         "get_findings",
+        "inspect_rows",
     }
 
 def test_registry_rejects_unknown_tools():
@@ -56,3 +57,12 @@ def test_get_findings_filters_by_table():
         finding["table"] == "orders"
         for finding in result["findings"]
     )
+def test_registry_exposes_inspect_rows():
+    tools = get_groq_tools()
+
+    tool_names = [
+        tool["function"]["name"]
+        for tool in tools
+    ]
+
+    assert "inspect_rows" in tool_names

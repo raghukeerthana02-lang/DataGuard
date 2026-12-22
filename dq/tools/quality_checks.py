@@ -301,3 +301,22 @@ def _json_value(value):
         return value.isoformat()
 
     return value
+
+def inspect_rows(
+    tables: dict[str, pd.DataFrame],
+    table_name: str,
+    row_ids: list[str]
+) -> list[dict]:
+    """
+    Retrieve complete records using their physical row IDs.
+    """
+
+    if table_name not in tables:
+        raise ValueError(f"Unknown table: {table_name}")
+
+    df = tables[table_name]
+
+    rows = df[df["_row_id"].isin(row_ids)]
+
+    return rows.to_dict(orient="records")
+

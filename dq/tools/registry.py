@@ -2,6 +2,8 @@
 from dq.engine import run_quality_checks, summarise_findings
 from dq.profiler import profile_table
 from dq.tools.schema_checks import check_schema_drift
+from dq.tools.quality_checks import inspect_rows
+
 
 def profile_table_handler(tables, table_name):
     if table_name not in tables:
@@ -39,7 +41,8 @@ def full_audit_handler(tables):
     }
 
 MAX_FINDINGS_LIMIT = 50
-
+def inspect_rows_handler(tables, table_name, row_ids):
+    return inspect_rows(tables, table_name, row_ids)
 
 def get_findings_handler(
     tables,
@@ -137,6 +140,27 @@ TOOL_REGISTRY = {
     },
     "handler": get_findings_handler
 },
+"inspect_rows": {
+    "description": (
+        "Retrieve complete records from a table using their "
+        "physical row IDs. Use this to investigate findings "
+        "and compare the underlying records."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "table_name": {
+                "type": "string"
+            },
+            "row_ids": {
+                "type": "array",
+                "items": {"type": "string"}
+            }
+        },
+        "required": ["table_name", "row_ids"]
+    },
+    "handler": inspect_rows_handler
+}
 
 }
 
@@ -159,3 +183,4 @@ def execute_tool(name, arguments, tables):
 
     handler = TOOL_REGISTRY[name]["handler"]
     return handler(tables, **arguments)
+
